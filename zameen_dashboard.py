@@ -318,10 +318,36 @@ def load_data():
     return listings, trend_history
 
 
+_COMPLETE_MONTHS_CACHE = {}
+
+
+def complete_trend_months(trend_history):
+    """Months where Zameen's trend feed covers (almost) all areas. Later months cover far fewer
+    areas, so an average over them would show a fake dip/jump (different areas, not a real price
+    move) - those months are hidden."""
+    key = id(trend_history)
+    if key not in _COMPLETE_MONTHS_CACHE:
+        if trend_history.empty:
+            _COMPLETE_MONTHS_CACHE[key] = (set(), None, None)
+        else:
+            cov = trend_history.groupby("month_year")["trend_id"].nunique().sort_index()
+            good = cov[cov >= 0.7 * cov.max()].index
+            last_good = good.max() if len(good) else None
+            # only the TRAILING months with thin coverage are hidden; older history is untouched
+            hidden = cov.index[cov.index > last_good] if last_good is not None else cov.index[:0]
+            keep = cov.index.difference(hidden)
+            _COMPLETE_MONTHS_CACHE[key] = (
+                set(keep), last_good, (hidden.min() if len(hidden) else None))
+    return _COMPLETE_MONTHS_CACHE[key]
+
+
 def trend_line_for(trend_ids, trend_history):
     if trend_history.empty or not len(trend_ids):
         return pd.DataFrame()
     data = trend_history[trend_history["trend_id"].isin(trend_ids)]
+    keep, _, _ = complete_trend_months(trend_history)
+    if keep:
+        data = data[data["month_year"].isin(keep)]
     if data.empty:
         return pd.DataFrame()
     return data.groupby("month_year", as_index=False)["avg_price"].mean().sort_values("month_year")
@@ -577,6 +603,11 @@ if page == "🏠 Overview":
         monthly = trend_line_for(ov["trend_id"].dropna().unique(), trend_history)
         if not monthly.empty:
             st.plotly_chart(price_trend_figure(monthly), width="stretch")
+            _k, _last, _first_hidden = complete_trend_months(trend_history)
+            if _first_hidden is not None and _last is not None:
+                st.caption(f"Trend shown up to {pd.Timestamp(_last):%b %Y}. Later months are hidden because "
+                           f"Zameen's price-trend data covers far fewer areas from {pd.Timestamp(_first_hidden):%b %Y}, "
+                           f"which would make the line dip or jump for the wrong reason.")
         else:
             st.info("No trend data available yet.")
 
