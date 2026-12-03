@@ -365,7 +365,7 @@ def bar_with_labels(df, x, y, title_x=None, title_y=None, orientation="v",
         cliponaxis=False,
     )
     fig.update_layout(
-        template=CHART_TEMPLATE, margin=dict(l=10, r=10, t=30, b=10), height=height,
+        template=CHART_TEMPLATE, margin=dict(l=10, r=(90 if orientation == "h" else 10), t=30, b=10), height=height,
         uniformtext_minsize=9, uniformtext_mode="hide",
         plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
         font=dict(color="#334155", size=12),
