@@ -443,6 +443,20 @@ _cities_list = ["All Cities"] + sorted(listings["city"].dropna().unique())
 GLOBAL_CITY = st.sidebar.selectbox("City", _cities_list, key="global_city_filter")
 GLOBAL_POOL = listings if GLOBAL_CITY == "All Cities" else listings[listings["city"] == GLOBAL_CITY]
 
+# Live check (zameen_live_check.py): is_live = 1 seen on Zameen in the latest check,
+# 0 = old / sold / removed, blank = that city was not checked yet (kept).
+if "is_live" in listings.columns and (listings["is_live"] == 0).any():
+    _last_checked = listings["last_seen"].dropna().max() if "last_seen" in listings.columns else None
+    GLOBAL_AD_STATUS = st.sidebar.radio(
+        "Ad status", ["Live ads", "Old / sold ads", "All ads"], index=0, key="global_ad_status",
+        help="Live = found on Zameen in the latest live check. Old / sold = in our data but no "
+             "longer on Zameen (sold, rented out or removed)."
+             + (f" Last check: {_last_checked}." if _last_checked else ""))
+    if GLOBAL_AD_STATUS == "Live ads":
+        GLOBAL_POOL = GLOBAL_POOL[GLOBAL_POOL["is_live"] != 0]      # cities not checked yet (blank) are kept
+    elif GLOBAL_AD_STATUS == "Old / sold ads":
+        GLOBAL_POOL = GLOBAL_POOL[GLOBAL_POOL["is_live"] == 0]
+
 _areas_list = ["All Areas"] + sorted(GLOBAL_POOL["breadcrumb_area"].dropna().unique())
 GLOBAL_AREA = st.sidebar.selectbox("Area", _areas_list, key="global_area_filter")
 if GLOBAL_AREA != "All Areas":

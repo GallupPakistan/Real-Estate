@@ -125,6 +125,7 @@ def build_master(details_glob="zameen_details_*.csv",
 
     # Zameen's trend API is blocked -> fill area/trend for new-layout ads from known ads
     listings = _infer_area_and_trend(listings)
+    listings = _add_live_flags(listings)
 
     # Numeric price for easier filtering/sorting in the dashboard
     listings["price_numeric"] = listings["price_raw"].apply(_parse_price_to_numeric)
@@ -297,6 +298,29 @@ def _infer_area_and_trend(listings):
 
     print(f"Inferred area for {n_area}/{int(need.sum())} new-layout listings "
           f"({n_trend} also linked to a trend series)")
+    return listings
+
+
+def _add_live_flags(listings, live_pattern="zameen_live_ids_{city}.csv",
+                    last_seen_csv="zameen_live_last_seen.csv"):
+    """Adds is_live (1 = seen on Zameen in the latest live check, 0 = not seen, i.e.
+    old/sold/removed, blank = this city has not been live-checked yet) and last_seen.
+    Files come from zameen_live_check.py. Without those files both columns stay blank."""
+    import os
+    listings["is_live"] = float("nan")
+    listings["last_seen"] = None
+    ids = listings["listing_id"].astype(str)
+    for city in listings["city"].dropna().unique():
+        path = live_pattern.format(city=str(city).lower())
+        if not os.path.exists(path):
+            continue
+        live_ids = set(pd.read_csv(path, dtype=str)["listing_id"])
+        m = listings["city"] == city
+        listings.loc[m, "is_live"] = ids[m].isin(live_ids).astype(float)
+        print(f"Live check {city}: {int(listings.loc[m, 'is_live'].sum())} of {int(m.sum())} ads are live")
+    if os.path.exists(last_seen_csv):
+        ls = pd.read_csv(last_seen_csv, dtype=str).drop_duplicates("listing_id", keep="last")
+        listings["last_seen"] = ids.map(dict(zip(ls["listing_id"], ls["last_seen"])))
     return listings
 
 
