@@ -267,8 +267,11 @@ def dominant_unit(df):
     return df["area_unit"].value_counts().idxmax()
 
 
-@st.cache_data
+@st.cache_resource(show_spinner="Loading data...")
 def load_data():
+    # cache_resource (not cache_data): returns the SAME object every rerun instead of
+    # unpickling a fresh ~250 MB copy on every page change, which blew past the
+    # Streamlit Cloud memory limit ("Oh no. Error running app").
     # Parquet loads in ~0.2s and uses far less memory than the 60+ MB Excel file
     # (which took ~45s and ~1 GB to read and could crash the app on Streamlit
     # Cloud). zameen_build_master.py writes both; Excel is only the fallback.
@@ -309,6 +312,9 @@ def load_data():
                 listings[numeric_col] = room_parsed.apply(
                     lambda d: d.get(feature) if isinstance(d.get(feature), float) else None)
 
+
+    # Raw amenities text (~80 MB) is only needed to derive the has_* columns above.
+    listings = listings.drop(columns=["amenities_raw"], errors="ignore")
     return listings, trend_history
 
 
