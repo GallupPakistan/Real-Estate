@@ -492,8 +492,12 @@ if "area_size" in GLOBAL_POOL.columns and GLOBAL_POOL["area_size"].notna().any()
             _size_range = st.sidebar.slider(
                 f"Size ({_dom_unit or 'units'})", _smin, _smax, (_smin, _smax), key="global_size_filter"
             )
+            # The slider is in ONE unit (the most common one). Listings measured in a
+            # different unit (e.g. Sq. Yd. in Karachi vs Marla in Lahore) can't be compared
+            # to it, so they are left alone instead of being silently dropped.
+            _in_unit = (GLOBAL_POOL["area_unit"] == _dom_unit) if _dom_unit else pd.Series(True, index=GLOBAL_POOL.index)
             GLOBAL_POOL = GLOBAL_POOL[
-                GLOBAL_POOL["area_size"].isna() |
+                GLOBAL_POOL["area_size"].isna() | ~_in_unit |
                 ((GLOBAL_POOL["area_size"] >= _size_range[0]) & (GLOBAL_POOL["area_size"] <= _size_range[1]))
             ]
 
@@ -509,60 +513,64 @@ st.sidebar.caption("💡 These filters apply everywhere. Some pages also have th
 # =============================================================================
 if page == "🏠 Overview":
     st.header("🏠 Overview")
-    st.caption("A simple, at-a-glance summary of the entire market")
+    st.caption("A simple, at-a-glance summary of the market. Follows the Global Filters in the sidebar.")
+    ov = GLOBAL_POOL
+    if ov.empty:
+        st.warning("No listings match the current filters.")
+        st.stop()
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Total Listings", f"{len(listings):,}")
-    c2.metric("Average Price", fmt_price(listings["price_numeric"].mean()))
-    c3.metric("Median Price", fmt_price(listings["price_numeric"].median()))
-    c4.metric("Cities Covered", n_cities)
+    c1.metric("Total Listings", f"{len(ov):,}")
+    c2.metric("Average Price", fmt_price(ov["price_numeric"].mean()))
+    c3.metric("Median Price", fmt_price(ov["price_numeric"].median()))
+    c4.metric("Cities Covered", ov["city"].nunique())
 
     st.write("")
     c1, c2 = st.columns(2)
     with c1:
         st.subheader("① Listings by City")
-        city_counts = listings["city"].value_counts().reset_index()
+        city_counts = ov["city"].value_counts().reset_index()
         city_counts.columns = ["city", "count"]
         city_counts = add_pct_labels(city_counts)
         st.plotly_chart(bar_with_labels(city_counts, "city", "count", "City", "Listings", text="label"),
                         width="stretch")
     with c2:
         st.subheader("② Property Type Split")
-        if "type" in listings.columns:
-            tc = listings["type"].value_counts().reset_index()
+        if "type" in ov.columns:
+            tc = ov["type"].value_counts().reset_index()
             tc.columns = ["type", "count"]
             st.plotly_chart(pie_with_labels(tc, "type", "count"), width="stretch")
 
     c1, c2 = st.columns(2)
     with c1:
         st.subheader("③ Price Range Distribution")
-        pb = listings["price_numeric"].apply(price_bucket).value_counts().reindex(BUCKET_ORDER).dropna().reset_index()
+        pb = ov["price_numeric"].apply(price_bucket).value_counts().reindex(BUCKET_ORDER).dropna().reset_index()
         pb.columns = ["bucket", "count"]
         pb = add_pct_labels(pb)
         st.plotly_chart(bar_with_labels(pb, "bucket", "count", "Price Range", "Listings", text="label"),
                         width="stretch")
     with c2:
         st.subheader("④ Bedrooms Distribution")
-        if "bedrooms" in listings.columns:
-            bc = listings["bedrooms"].dropna().value_counts().sort_index().reset_index()
+        if "bedrooms" in ov.columns:
+            bc = ov["bedrooms"].dropna().value_counts().sort_index().reset_index()
             bc.columns = ["bedrooms", "count"]
             bc = add_pct_labels(bc)
             st.plotly_chart(bar_with_labels(bc, "bedrooms", "count", "Bedrooms", "Listings", text="label"),
                             width="stretch")
 
     st.subheader("⑤ Overall Market Price Trend")
-    if "trend_id" in listings.columns:
-        monthly = trend_line_for(listings["trend_id"].dropna().unique(), trend_history)
+    if "trend_id" in ov.columns:
+        monthly = trend_line_for(ov["trend_id"].dropna().unique(), trend_history)
         if not monthly.empty:
             st.plotly_chart(price_trend_figure(monthly), width="stretch")
         else:
             st.info("No trend data available yet.")
 
     st.subheader("⑥ City-wise Price Trend Comparison")
-    if "trend_id" in listings.columns and "city" in listings.columns:
+    if "trend_id" in ov.columns and "city" in ov.columns:
         fig_city_trend = go.Figure()
-        for i, city_name in enumerate(sorted(listings["city"].dropna().unique())):
-            city_ids = listings[listings["city"] == city_name]["trend_id"].dropna().unique()
+        for i, city_name in enumerate(sorted(ov["city"].dropna().unique())):
+            city_ids = ov[ov["city"] == city_name]["trend_id"].dropna().unique()
             city_monthly = trend_line_for(city_ids, trend_history)
             if not city_monthly.empty:
                 fig_city_trend.add_trace(go.Scatter(
@@ -588,17 +596,17 @@ if page == "🏠 Overview":
         st.plotly_chart(fig_city_trend, width="stretch")
 
     st.subheader("⑦ Price Change by City — Last Month / 6M / 1Y / 2Y")
-    if "trend_id" in listings.columns and "city" in listings.columns and not trend_history.empty:
+    if "trend_id" in ov.columns and "city" in ov.columns and not trend_history.empty:
         rows = []
-        for city_name in sorted(listings["city"].dropna().unique()):
-            city_ids = listings[listings["city"] == city_name]["trend_id"].dropna().unique()
+        for city_name in sorted(ov["city"].dropna().unique()):
+            city_ids = ov[ov["city"] == city_name]["trend_id"].dropna().unique()
             city_monthly = trend_line_for(city_ids, trend_history)
             last_month_pct = None
             if len(city_monthly) >= 2:
                 prev, latest = city_monthly["avg_price"].iloc[-2], city_monthly["avg_price"].iloc[-1]
                 if prev:
                     last_month_pct = round((latest - prev) / prev * 100, 1)
-            city_rows = listings[listings["city"] == city_name]
+            city_rows = ov[ov["city"] == city_name]
             rows.append({
                 "City": city_name,
                 "Last Month %": last_month_pct,
@@ -614,30 +622,30 @@ if page == "🏠 Overview":
     c1, c2 = st.columns(2)
     with c1:
         st.subheader("⑧ Average Price by Property Type")
-        if "type" in listings.columns:
-            tp = listings.dropna(subset=["type", "price_numeric"]).groupby("type")["price_numeric"].mean().reset_index()
+        if "type" in ov.columns:
+            tp = ov.dropna(subset=["type", "price_numeric"]).groupby("type")["price_numeric"].mean().reset_index()
             tp["label"] = tp["price_numeric"].apply(fmt_price_short)
             st.plotly_chart(bar_with_labels(tp, "type", "price_numeric", "Property Type", "Avg Price", text="label"),
                             width="stretch")
     with c2:
         st.subheader("⑨ Average Price by City")
-        cp = listings.dropna(subset=["city", "price_numeric"]).groupby("city")["price_numeric"].mean().reset_index()
+        cp = ov.dropna(subset=["city", "price_numeric"]).groupby("city")["price_numeric"].mean().reset_index()
         cp["label"] = cp["price_numeric"].apply(fmt_price_short)
         cp = cp.sort_values("price_numeric", ascending=False)
         st.plotly_chart(bar_with_labels(cp, "city", "price_numeric", "City", "Avg Price", text="label", color=ACCENT2),
                         width="stretch")
 
     st.subheader("⑩ Top 10 Areas by Number of Listings")
-    if "breadcrumb_area" in listings.columns:
-        ac = listings["breadcrumb_area"].dropna().value_counts().head(10).reset_index()
+    if "breadcrumb_area" in ov.columns:
+        ac = ov["breadcrumb_area"].dropna().value_counts().head(10).reset_index()
         ac.columns = ["area", "count"]
         ac = add_pct_labels(ac)
         st.plotly_chart(bar_with_labels(ac, "area", "count", "Listings", "Area", orientation="h",
                                         text="label", height=420), width="stretch")
 
     st.subheader("⑪ Bathrooms Distribution")
-    if "bathrooms" in listings.columns:
-        bc = listings["bathrooms"].dropna().value_counts().sort_index().reset_index()
+    if "bathrooms" in ov.columns:
+        bc = ov["bathrooms"].dropna().value_counts().sort_index().reset_index()
         bc.columns = ["bathrooms", "count"]
         bc = add_pct_labels(bc)
         st.plotly_chart(bar_with_labels(bc, "bathrooms", "count", "Bathrooms", "Listings", text="label", color=ACCENT2),
@@ -645,7 +653,7 @@ if page == "🏠 Overview":
 
 
 # =============================================================================
-# PAGE 2 — CITY EXPLORER (+ price-vs-size outliers / best value listings)
+# PAGE 2 — CITY EXPLORER (+ price-vs-size outliers / best value ov)
 # =============================================================================
 elif page == "🏙️ City Explorer":
     st.header("🏙️ City Explorer")
