@@ -81,7 +81,7 @@ _MARLA_SQFT = 272.25
 
 
 def parse_price(txt):
-    if not txt:
+    if not isinstance(txt, str) or not txt:
         return None
     t = txt.replace(",", "").strip().lower()
     m = re.search(r"([\d.]+)\s*([a-z]*)", t)
@@ -96,7 +96,7 @@ def parse_price(txt):
 
 def parse_area(txt):
     """-> (value, unit, sqft)"""
-    if not txt:
+    if not isinstance(txt, str) or not txt:
         return None, None, None
     t = txt.replace(",", "").strip()
     m = re.search(r"([\d.]+)\s*(.*)", t)
@@ -122,7 +122,7 @@ def parse_area(txt):
 
 def parse_added(txt, now):
     """'Added 5 minutes ago' / 'Added 2 days ago' / 'Added 1 month ago' -> datetime"""
-    if not txt:
+    if not isinstance(txt, str) or not txt:
         return None
     m = re.search(r"(\d+)\s*(second|minute|hour|day|week|month|year)", txt.lower())
     if not m:
@@ -293,21 +293,106 @@ def _out_file(category):
 
 def _merge(category, fresh, scanned_cities, now_str):
     """Merge a fresh snapshot with the saved file. Ads of a fully scanned city that are
-    missing from the fresh snapshot become is_live = 0 (sold/removed)."""
+    missing from the fresh snapshot become is_live = 0 (sold/removed).
+    Returns (merged, price_changes)."""
     fresh["is_live"] = 1
     fresh["first_seen"] = now_str
     fresh["last_seen"] = now_str
     f = _out_file(category)
     if not os.path.exists(f):
-        return fresh
+        return fresh, pd.DataFrame()
     old = pd.read_parquet(f)
     old["listing_id"] = old["listing_id"].astype(str)
     fs = old.set_index("listing_id")["first_seen"].to_dict()
     fresh["first_seen"] = fresh["listing_id"].map(fs).fillna(now_str)
+    # ads whose asking price changed since the last run
+    prev = old.drop_duplicates("listing_id").set_index("listing_id")["price"]
+    chk = fresh[fresh["listing_id"].isin(prev.index)][["listing_id", "city", "area", "property_type", "price", "url"]].copy()
+    chk["old_price"] = chk["listing_id"].map(prev)
+    chg = chk[(chk["old_price"].notna()) & (chk["price"].notna()) & (chk["old_price"] != chk["price"])].copy()
+    chg = chg.rename(columns={"price": "new_price"})
+    chg["date"] = now_str
+    chg["category"] = category
     rest = old[~old["listing_id"].isin(set(fresh["listing_id"]))].copy()
     gone = rest["city"].isin(scanned_cities)
     rest.loc[gone, "is_live"] = 0
-    return pd.concat([rest, fresh], ignore_index=True)
+    return pd.concat([rest, fresh], ignore_index=True), chg
+
+
+# ---------------------------------------------------------------------------
+# WEEKLY HISTORY (small files, so trends can be drawn after a few weeks)
+#   zameen_cat_trend.parquet          date, category, level, city, area, property_type, n, median_price, ...
+#   zameen_cat_price_changes.parquet  date, category, listing_id, old_price, new_price, ...
+# ---------------------------------------------------------------------------
+TREND_FILE = "zameen_cat_trend.parquet"
+CHANGES_FILE = "zameen_cat_price_changes.parquet"
+
+
+def _agg(g):
+    return pd.Series({"n": len(g), "median_price": g["price"].median(),
+                      "p25": g["price"].quantile(.25), "p75": g["price"].quantile(.75),
+                      "median_ppsqft": g["price_per_sqft"].median()})
+
+
+def _snapshot_rows(live, category, date_str):
+    """live: DataFrame with city, area, property_type, price, price_per_sqft"""
+    live = live.dropna(subset=["price"]).copy()
+    live["area"] = live["area"].astype(str).replace("nan", "")
+    live["property_type"] = live["property_type"].astype(str).replace("nan", "")
+    out = []
+    for level, keys in (("city", ["city"]), ("area", ["city", "area"]), ("type", ["city", "property_type"])):
+        g = live.groupby(keys, observed=True)[["price", "price_per_sqft"]].apply(_agg).reset_index()
+        for col in ("city", "area", "property_type"):
+            if col not in g.columns:
+                g[col] = ""
+        g["level"] = level
+        out.append(g)
+    res = pd.concat(out, ignore_index=True)
+    res["date"] = date_str
+    res["category"] = category
+    return res[res["n"] >= 3]
+
+
+def _append_trend(rows, cities_replaced):
+    if rows.empty:
+        return
+    if os.path.exists(TREND_FILE):
+        old = pd.read_parquet(TREND_FILE)
+        drop = (old["date"] == rows["date"].iloc[0]) & (old["category"] == rows["category"].iloc[0]) \
+            & (old["city"].isin(cities_replaced))
+        rows = pd.concat([old[~drop], rows], ignore_index=True)
+    rows.to_parquet(TREND_FILE, index=False)
+
+
+def record_history(category, merged, changes, scanned_cities, date_str):
+    live = merged[merged["is_live"] == 1]
+    live = live[live["city"].isin(scanned_cities)]
+    _append_trend(_snapshot_rows(live, category, date_str), set(scanned_cities))
+    if changes is not None and not changes.empty:
+        if os.path.exists(CHANGES_FILE):
+            old = pd.read_parquet(CHANGES_FILE)
+            old = old[~((old["date"] == date_str) & (old["category"] == category))]
+            changes = pd.concat([old, changes], ignore_index=True)
+        changes.to_parquet(CHANGES_FILE, index=False)
+
+
+def snapshot_homes(master="zameen_master_listings.parquet"):
+    """Add this week's Homes-for-sale medians to the trend file (called by build_master)."""
+    if not os.path.exists(master):
+        return
+    h = pd.read_parquet(master, columns=["city", "breadcrumb_area", "type", "area_raw", "price_numeric", "is_live"])
+    h = h[h["is_live"] != 0]
+    parsed = h["area_raw"].map(lambda t: parse_area(t)[2])
+    h = pd.DataFrame({"city": h["city"], "area": h["breadcrumb_area"], "property_type": h["type"],
+                      "price": pd.to_numeric(h["price_numeric"], errors="coerce"), "area_sqft": parsed})
+    h["price_per_sqft"] = h["price"] / h["area_sqft"]
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    _append_trend(_snapshot_rows(h, "homes_sale", date_str), set(h["city"].dropna().unique()))
+    print(f"[history] Homes snapshot saved to {TREND_FILE}")
+
+
+def results_cities(rows):
+    return {r["city"] for r in rows}
 
 
 def run_categories(categories=None, cities=None, workers=6):
@@ -346,8 +431,9 @@ def run_categories(categories=None, cities=None, workers=6):
             print(f"[{cat}] nothing collected - file not changed")
             continue
         fresh = pd.DataFrame(results[cat]).drop_duplicates("listing_id")
-        merged = _merge(cat, fresh, complete[cat], now_str)
+        merged, changes = _merge(cat, fresh, complete[cat], now_str)
         merged.to_parquet(_out_file(cat), index=False)
+        record_history(cat, merged, changes, complete[cat] or set(results_cities(results[cat])), now_str)
         live = int((merged["is_live"] == 1).sum())
         print(f"==> {_out_file(cat)}: {len(merged):,} rows, {live:,} live")
     print("done")

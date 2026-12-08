@@ -467,7 +467,7 @@ st.sidebar.markdown("## 📑 Navigate")
 page = st.sidebar.radio("Go to", [
     "🏠 Overview", "🏙️ City Explorer", "🌳 Hierarchy View",
     "⚖️ Compare Areas", "🏆 Area Rankings", "💡 Investment Insights",
-    "🛋️ Amenities Impact", "⏱️ Market Activity",
+    "🛋️ Amenities Impact", "⏱️ Market Activity", "📈 Weekly Trend",
     "🔍 Browse Listings",
 ], label_visibility="collapsed")
 
@@ -1355,6 +1355,10 @@ elif page == "⏱️ Market Activity":
 # =============================================================================
 # PAGE 10 — BROWSE LISTINGS
 # =============================================================================
+elif page == "📈 Weekly Trend":
+    from zameen_category_pages import render_homes_trend
+    render_homes_trend()
+
 elif page == "🔍 Browse Listings":
     st.header("🔍 Browse Listings")
 

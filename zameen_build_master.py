@@ -339,6 +339,11 @@ def _export_parquet(xlsx_path,
         listings.to_parquet(listings_parquet, index=False, compression="zstd")
         trend.to_parquet(trend_parquet, index=False, compression="zstd")
         print(f"Parquet saved: {listings_parquet}, {trend_parquet}")
+        try:                                    # keep a small weekly history of Homes medians (for trend charts)
+            from zameen_categories import snapshot_homes
+            snapshot_homes(listings_parquet)
+        except Exception as e:
+            print(f"[warning] weekly history not saved ({e})")
     except Exception as e:
         print(f"[warning] could not write parquet files ({e}) - the dashboard will fall back to Excel. "
               f"Install with: pip install pyarrow")
