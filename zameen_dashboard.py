@@ -442,6 +442,17 @@ def normalize(series):
 # ---------------------------------------------------------------------------
 # LOAD DATA
 # ---------------------------------------------------------------------------
+# Market selector: Homes (the 9 pages below) or one of the Plots / Commercial / Rentals markets
+st.sidebar.markdown("## 🗂️ Market")
+SEGMENT = st.sidebar.selectbox(
+    "Market", ["Homes for Sale", "Plots for Sale", "Commercial for Sale",
+               "Rent - Houses", "Rent - Flats", "Rent - Commercial"],
+    key="market_segment", label_visibility="collapsed")
+if SEGMENT != "Homes for Sale":
+    from zameen_category_pages import render_segment
+    render_segment(SEGMENT)
+    st.stop()
+
 listings, trend_history = load_data()
 n_cities = listings["city"].nunique() if "city" in listings.columns else 0
 
