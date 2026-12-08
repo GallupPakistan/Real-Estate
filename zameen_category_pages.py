@@ -28,7 +28,8 @@ HOMES_FILE = "zameen_master_listings.parquet"
 
 # One colour per city, fixed (colour follows the entity, never its rank).
 CITY_COLORS = {"Lahore": "#257de0", "Karachi": "#f47230", "Islamabad": "#00b894", "Faisalabad": "#f2a600",
-               "Multan": "#ee7fac", "Peshawar": "#008a17", "Quetta": "#6a4ce2", "Sialkot": "#ec4647"}
+               "Multan": "#ee7fac", "Peshawar": "#008a17", "Quetta": "#6a4ce2", "Sialkot": "#ec4647",
+               "Rawalpindi": "#9c4a1a", "Gujranwala": "#0891b2", "Hyderabad": "#7a7a1e"}
 OTHER_COLOR = "#9ca3af"
 
 SEGMENTS = {

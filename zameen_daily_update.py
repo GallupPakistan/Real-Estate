@@ -58,11 +58,10 @@ CITIES = {
     "Peshawar": 17,
     "Quetta": 18,
     "Sialkot": 480,   # was 479 by mistake: 479 is Lahore's Abbot Road area, not Sialkot
-    # Add these once you've scraped them at least once:
-    # "Rawalpindi": 121,
-    # "Gujranwala": 328,
-    # "Hyderabad": 252,
+    # New cities (IDs verified Dec 2026). Not in CITIES so the weekly run stays on the
+    # 8 cities; to scrape these, call the pipeline with cities=NEW_CITIES.
 }
+NEW_CITIES = {"Rawalpindi": 41, "Gujranwala": 327, "Hyderabad": 30}
 
 CATEGORY = "Homes"
 LINKS_FIELDNAMES = ["listing_id", "area_id", "url", "area_name", "city", "category", "found_at"]
